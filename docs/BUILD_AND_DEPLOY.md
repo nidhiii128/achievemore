@@ -1,119 +1,68 @@
-# Build & Deploy Guide
+# Build & deploy
 
-A step-by-step path from "fresh clone" to "running on Azure." Written so you can
-follow it even if it's your first cloud deployment.
+How to run AchieveMore locally, and notes on how I deployed it to Azure.
 
----
+## Run it locally
 
-## Part A — Run locally (15 minutes)
+The only thing you need installed is Docker. JDK 21 and Maven are optional, and only
+if you want to build a service outside Docker.
 
-### Prerequisites
-- **Docker Desktop** (the only hard requirement — it runs Kafka, Postgres, and all
-  three services).
-- Optional for development outside Docker: **JDK 21** and **Maven 3.9+**.
-- For the demo script: **curl** and **jq**.
+```bash
+docker compose up --build
+```
 
-### Steps
-1. Clone and enter the repo:
-   ```bash
-   git clone <your-repo-url> achievemore && cd achievemore
-   ```
-2. Start everything:
-   ```bash
-   ./scripts/run-local.sh
-   # (equivalent to: cp .env.example .env && docker compose up --build)
-   ```
-   First build downloads dependencies and may take a few minutes. Wait until all three
-   services log "Started ...Application".
-3. In a second terminal, run the end-to-end demo:
-   ```bash
-   ./scripts/demo.sh
-   ```
-   Expected: a task is created on :8081, and a moment later the same task and its
-   activity feed are returned from :8082. That lag *is* CQRS eventual consistency.
+This starts Kafka, Postgres, the three services, and the dashboard. The first build
+pulls dependencies and compiles everything, so give it a few minutes. It's ready when
+the three services log `Started ...Application`.
 
-### Build/test a single service without Docker
+Once it's up:
+
+- Dashboard: http://localhost:8080
+- Health: http://localhost:8081/actuator/health (also 8082, 8083)
+- Smoke test (needs `curl` and `jq`): `./scripts/demo.sh`
+
+The smoke test creates a task on the command service and reads it back from the query
+service a moment later. The small delay between the two is the eventual consistency
+you'd expect from CQRS.
+
+### Building one service on its own
+
 ```bash
 cd services/task-command-service
-mvn clean verify        # compiles + runs unit tests
+mvn clean verify        # compile + run the unit tests
 ```
 
-### Troubleshooting
-- **Services restart in a loop at first boot** — they're waiting on Kafka/Postgres
-  health checks. Compose retries automatically; give it a minute.
-- **Port already in use** — stop whatever owns 8081/8082/8083/5432/9092, or edit the
-  port mappings in `docker-compose.yml`.
+### If something doesn't come up
 
----
+- The services may restart a couple of times on first boot while they wait for Kafka
+  and Postgres to pass their health checks. Compose retries automatically.
+- If a port is already taken (8080–8083, 5432, 9092), stop whatever is using it or
+  change the mapping in `docker-compose.yml`.
 
-## Part B — Deploy to Azure (free tier)
+## Deploying to Azure
 
-> Use an **Azure for Students** subscription (free credit, no card). Pick the region
-> **centralindia** or **southindia** for lowest latency from India.
+I deployed this on a single Azure VM running the same Docker Compose stack. It's the
+simplest reliable option, it needed no code changes, and it stays inside the Azure for
+Students credit. The full walkthrough is in `DEPLOY_AZURE_VM.md`; the short version:
 
-### 1. Install & sign in
-```bash
-# Install the Azure CLI, then:
-az login
-az account show          # confirm the right subscription is active
-```
+1. `az login --use-device-code`, then create a resource group.
+2. `az vm create` an Ubuntu VM (I used `Standard_B2as_v2`), and `az vm open-port` for
+   8080–8083.
+3. Copy the project across with `scp`, SSH in, install Docker, and run
+   `sudo docker compose up -d --build`.
+4. Open `http://<vm-public-ip>:8080`.
+5. When you're done, `az group delete --name achievemore-rg --yes` so it stops using
+   credit.
 
-### 2. Create a resource group
-```bash
-az group create -n achievemore-rg -l centralindia
-```
+## The Container Apps option (not yet run)
 
-### 3. Deploy all infrastructure with Bicep
-```bash
-az deployment group create \
-  -g achievemore-rg \
-  -f infra/main.bicep \
-  -p namePrefix=achievemore pgAdminPassword='Choose-A-Strong-Passw0rd!'
-```
-This provisions ACR, the Container Apps environment, PostgreSQL, Event Hubs (Kafka),
-and the three apps. The command prints the public URLs as outputs.
+`infra/main.bicep` and `.github/workflows/ci-cd.yml` describe a more cloud-native
+setup: Azure Container Apps for the services, managed PostgreSQL, and Event Hubs as a
+Kafka-compatible broker, with images built into a container registry and deployed by
+GitHub Actions.
 
-### 4. Build & push the images, then redeploy
-The first deploy references `:latest` images that don't exist yet. Build them straight
-into ACR (no local Docker needed):
-```bash
-ACR=$(az acr list -g achievemore-rg --query "[0].name" -o tsv)
-for svc in task-command-service task-query-service notification-service; do
-  az acr build --registry $ACR --image $svc:latest ./services/$svc
-done
-# re-run step 3 so Container Apps pick up the freshly pushed images
-```
-
-### 5. Verify
-```bash
-az containerapp list -g achievemore-rg \
-  --query "[].{name:name, url:properties.configuration.ingress.fqdn}" -o table
-```
-Hit `https://<command-fqdn>/actuator/health` — you should see `{"status":"UP"}`.
-
-### 6. Tear down (important — avoids charges)
-```bash
-az group delete -n achievemore-rg --yes --no-wait
-```
-
----
-
-## Part C — Wire up CI/CD (optional but impressive)
-
-`.github/workflows/ci-cd.yml` builds and tests every push, and on `main` it builds
-images and deploys. To enable the deploy job, add two GitHub repository secrets:
-
-1. **`AZURE_CREDENTIALS`** — a service principal with access to the resource group:
-   ```bash
-   az ad sp create-for-rbac --name achievemore-ci \
-     --role contributor \
-     --scopes /subscriptions/<sub-id>/resourceGroups/achievemore-rg \
-     --sdk-auth
-   ```
-   Paste the whole JSON output as the secret value.
-2. **`PG_ADMIN_PASSWORD`** — the same PostgreSQL password you used in Part B.
-
-Also set `ACR_NAME` in the workflow `env:` block to your actual ACR name (from step 4).
-
-Now every merge to `main` ships automatically. That's a complete, production-shaped
-delivery pipeline — a strong thing to point to in an interview.
+I haven't run this end to end. The one piece it still needs is Event Hubs
+authentication: the services currently connect to Kafka with no auth (fine locally and
+on the VM), but Event Hubs requires SASL_SSL. Wiring that in — passing the Event Hubs
+connection string into the services as `spring.kafka.properties.*` — is the remaining
+step before this path works. I'm keeping it in the repo as the intended next iteration.
