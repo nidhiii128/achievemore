@@ -1,0 +1,107 @@
+# AchieveMore - local development stack
+# Brings up Kafka, Postgres, and all three Spring Boot services.
+# Usage:  docker compose up --build
+services:
+  # ---------- Infrastructure ----------
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.1
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "2181"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.1
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 15s
+      timeout: 10s
+      retries: 8
+
+  postgres:
+    image: postgres:16-alpine
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-achieve}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-achieve_pw}
+      POSTGRES_DB: ${POSTGRES_DB:-achievemore}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-achieve}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ---------- Microservices ----------
+  task-command-service:
+    build: ./services/task-command-service
+    ports:
+      - "8081:8081"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-achievemore}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-achieve}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-achieve_pw}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+
+  task-query-service:
+    build: ./services/task-query-service
+    ports:
+      - "8082:8082"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-achievemore}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-achieve}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-achieve_pw}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+
+  # ---------- Web dashboard (static, served by nginx) ----------
+  dashboard:
+    image: nginx:alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./frontend:/usr/share/nginx/html:ro
+    depends_on:
+      - task-command-service
+      - task-query-service
+      - notification-service
+
+  notification-service:
+    build: ./services/notification-service
+    ports:
+      - "8083:8083"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+
+volumes:
+  pgdata:

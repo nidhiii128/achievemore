@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AchieveMore — Live Dashboard</title>
+<style>
+  :root { --bg:#0f1115; --card:#1a1d24; --line:#2a2e37; --accent:#0078D4; --ok:#3fb950; --muted:#8b949e; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, Segoe UI, Roboto, sans-serif; background:var(--bg); color:#e6edf3; }
+  header { padding:18px 24px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:12px; }
+  header h1 { font-size:18px; margin:0; }
+  .dot { width:10px; height:10px; border-radius:50%; background:#d29922; }
+  .dot.live { background:var(--ok); box-shadow:0 0 8px var(--ok); }
+  .wrap { display:grid; grid-template-columns: 1fr 1fr 360px; gap:16px; padding:20px; align-items:start; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .card h2 { font-size:14px; margin:0 0 12px; text-transform:uppercase; letter-spacing:.5px; color:var(--muted); }
+  input, textarea, button { font:inherit; }
+  input, textarea { width:100%; background:#0f1115; border:1px solid var(--line); color:#e6edf3; border-radius:6px; padding:9px; margin-bottom:8px; }
+  button { cursor:pointer; border:none; border-radius:6px; padding:8px 12px; background:var(--accent); color:#fff; font-weight:600; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:#e6edf3; }
+  button.ok { background:var(--ok); }
+  .task { border:1px solid var(--line); border-radius:8px; padding:10px; margin-bottom:10px; }
+  .task .title { font-weight:600; }
+  .badge { font-size:11px; padding:2px 8px; border-radius:20px; border:1px solid var(--line); }
+  .OPEN { color:#d29922; } .IN_PROGRESS { color:#58a6ff; } .COMPLETED { color:var(--ok); }
+  .row { display:flex; gap:6px; align-items:center; justify-content:space-between; }
+  .actions { display:flex; gap:6px; margin-top:8px; }
+  .actions button { padding:5px 10px; font-size:12px; }
+  .feed-item { border-left:3px solid var(--accent); padding:6px 10px; margin-bottom:8px; background:#0f1115; border-radius:0 6px 6px 0; animation: pop .4s ease; }
+  .feed-item small { color:var(--muted); }
+  @keyframes pop { from { opacity:0; transform:translateX(8px);} to {opacity:1; transform:none;} }
+  .muted { color:var(--muted); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="liveDot"></span>
+  <h1>AchieveMore — Live Task Dashboard</h1>
+  <span class="muted" id="connStatus">connecting to notifications…</span>
+</header>
+
+<div class="wrap">
+  <!-- Create -->
+  <section class="card">
+    <h2>Create a task (Command service · 8081)</h2>
+    <input id="title" placeholder="Title — e.g. Prepare Microsoft interview" />
+    <textarea id="desc" rows="2" placeholder="Description (optional)"></textarea>
+    <input id="createdBy" placeholder="Your name" value="nidhi" />
+    <button onclick="createTask()">Create task</button>
+    <p class="muted" id="createMsg"></p>
+  </section>
+
+  <!-- Task list -->
+  <section class="card">
+    <div class="row"><h2>Tasks (Query service · 8082)</h2><button class="ghost" onclick="loadTasks()">Refresh</button></div>
+    <div id="tasks"><p class="muted">No tasks yet.</p></div>
+  </section>
+
+  <!-- Live feed -->
+  <section class="card">
+    <h2>Live notifications (SSE · 8083)</h2>
+    <div id="feed"><p class="muted">Waiting for events…</p></div>
+  </section>
+</div>
+
+<script>
+  const CMD = `http://${window.location.hostname}:8081`;
+  const QRY = `http://${window.location.hostname}:8082`;
+  const NOTIFY = `http://${window.location.hostname}:8083`;
+
+  async function createTask() {
+    const title = document.getElementById("title").value.trim();
+    const description = document.getElementById("desc").value.trim();
+    const createdBy = document.getElementById("createdBy").value.trim() || "anon";
+    if (!title) { msg("Title is required"); return; }
+    const res = await fetch(CMD + "/api/tasks", {
+      method: "POST", headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({ title, description, createdBy })
+    });
+    if (res.ok) { msg("Task accepted ✓ (read model updates in a moment)"); document.getElementById("title").value=""; document.getElementById("desc").value="";
+      setTimeout(loadTasks, 800); }
+    else { msg("Error: " + res.status); }
+  }
+
+  async function assign(id) {
+    const who = prompt("Assign to:", "nidhi"); if (!who) return;
+    await fetch(`${CMD}/api/tasks/${id}/assign`, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({assignee:who}) });
+    setTimeout(loadTasks, 800);
+  }
+  async function complete(id) {
+    const who = prompt("Completed by:", "nidhi"); if (!who) return;
+    await fetch(`${CMD}/api/tasks/${id}/complete`, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({completedBy:who}) });
+    setTimeout(loadTasks, 800);
+  }
+
+  async function loadTasks() {
+    try {
+      const tasks = await (await fetch(QRY + "/api/tasks")).json();
+      const box = document.getElementById("tasks");
+      if (!tasks.length) { box.innerHTML = '<p class="muted">No tasks yet.</p>'; return; }
+      box.innerHTML = tasks.map(t => `
+        <div class="task">
+          <div class="row">
+            <span class="title">${escapeHtml(t.title)}</span>
+            <span class="badge ${t.status}">${t.status}</span>
+          </div>
+          <div class="muted">${t.assignee ? "assignee: "+escapeHtml(t.assignee) : "unassigned"} · by ${escapeHtml(t.createdBy||"")}</div>
+          <div class="actions">
+            <button class="ghost" onclick="assign('${t.taskId}')">Assign</button>
+            <button class="ok" onclick="complete('${t.taskId}')">Complete</button>
+          </div>
+        </div>`).join("");
+    } catch (e) { /* query service maybe not ready */ }
+  }
+
+  function connectFeed() {
+    const es = new EventSource(NOTIFY + "/api/notifications/stream");
+    es.onopen = () => { document.getElementById("liveDot").classList.add("live");
+      document.getElementById("connStatus").textContent = "live"; };
+    es.onerror = () => { document.getElementById("liveDot").classList.remove("live");
+      document.getElementById("connStatus").textContent = "reconnecting…"; };
+    es.addEventListener("task-notification", e => {
+      const d = JSON.parse(e.data);
+      const feed = document.getElementById("feed");
+      if (feed.querySelector(".muted")) feed.innerHTML = "";
+      const item = document.createElement("div");
+      item.className = "feed-item";
+      item.innerHTML = `<div>${escapeHtml(d.headline)}</div><small>${d.eventType} · ${new Date().toLocaleTimeString()}</small>`;
+      feed.prepend(item);
+      loadTasks();
+    });
+  }
+
+  function msg(t){ document.getElementById("createMsg").textContent = t; }
+  function escapeHtml(s){ return (s||"").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+  loadTasks();
+  connectFeed();
+</script>
+</body>
+</html>
