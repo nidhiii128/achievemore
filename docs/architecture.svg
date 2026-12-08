@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 960" width="1600" height="960" font-family="Arial, Helvetica, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+    <marker id="arrP" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#9333ea"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1600" height="960" fill="#ffffff"/>
+
+  <!-- title -->
+  <text x="800" y="50" text-anchor="middle" font-size="32" font-weight="bold" fill="#0f172a">AchieveMore: System Architecture</text>
+  <text x="800" y="80" text-anchor="middle" font-size="17" fill="#475569">CQRS + Event Sourcing · Spring Boot services connected by Apache Kafka</text>
+
+  <!-- Browser -->
+  <rect x="580" y="110" width="440" height="90" rx="14" fill="#f1f5f9" stroke="#64748b" stroke-width="2"/>
+  <text x="800" y="148" text-anchor="middle" font-size="23" font-weight="bold" fill="#0f172a">Browser · Dashboard</text>
+  <text x="800" y="178" text-anchor="middle" font-size="16" fill="#475569">create · assign · complete · live updates</text>
+
+  <!-- Command service -->
+  <rect x="60" y="270" width="420" height="230" rx="14" fill="#eff6ff" stroke="#2563eb" stroke-width="2.5"/>
+  <text x="270" y="310" text-anchor="middle" font-size="24" font-weight="bold" fill="#1e3a8a">① Command Service</text>
+  <text x="270" y="338" text-anchor="middle" font-size="16" fill="#1d4ed8">WRITE side · handles every change</text>
+  <text x="100" y="384" font-size="17" fill="#0f172a">• checks the rules</text>
+  <text x="100" y="418" font-size="17" fill="#0f172a">• saves the change as an event</text>
+  <text x="100" y="452" font-size="17" fill="#0f172a">• replies 202 Accepted</text>
+
+  <!-- Kafka -->
+  <rect x="590" y="320" width="420" height="140" rx="14" fill="#fff7ed" stroke="#ea580c" stroke-width="2.5"/>
+  <text x="800" y="362" text-anchor="middle" font-size="24" font-weight="bold" fill="#9a3412">Apache Kafka</text>
+  <text x="800" y="394" text-anchor="middle" font-size="17" fill="#0f172a">topic: task-events</text>
+  <text x="800" y="424" text-anchor="middle" font-size="16" fill="#7c2d12">key = taskId → events of a task stay in order</text>
+
+  <!-- Notification service -->
+  <rect x="1120" y="250" width="420" height="140" rx="14" fill="#faf5ff" stroke="#9333ea" stroke-width="2.5"/>
+  <text x="1330" y="292" text-anchor="middle" font-size="24" font-weight="bold" fill="#581c87">③ Notification Service</text>
+  <text x="1330" y="324" text-anchor="middle" font-size="17" fill="#0f172a">pushes live updates</text>
+  <text x="1330" y="352" text-anchor="middle" font-size="17" fill="#0f172a">to every open browser (SSE)</text>
+
+  <!-- Query service -->
+  <rect x="1120" y="440" width="420" height="140" rx="14" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.5"/>
+  <text x="1330" y="482" text-anchor="middle" font-size="24" font-weight="bold" fill="#14532d">② Query Service</text>
+  <text x="1330" y="514" text-anchor="middle" font-size="16" fill="#15803d">READ side</text>
+  <text x="1330" y="544" text-anchor="middle" font-size="17" fill="#0f172a">keeps and serves the task list</text>
+
+  <!-- Postgres -->
+  <rect x="60" y="660" width="1480" height="160" rx="14" fill="#f8fafc" stroke="#475569" stroke-width="2.5"/>
+  <text x="800" y="694" text-anchor="middle" font-size="22" font-weight="bold" fill="#0f172a">PostgreSQL</text>
+
+  <rect x="100" y="712" width="640" height="88" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="420" y="742" text-anchor="middle" font-size="18" font-weight="bold" fill="#1e3a8a">Event log</text>
+  <text x="420" y="768" text-anchor="middle" font-size="16" fill="#0f172a">every change is saved as a new row, never overwritten</text>
+  <text x="420" y="790" text-anchor="middle" font-size="16" fill="#b91c1c">two edits at the same time → second gets 409 Conflict</text>
+
+  <rect x="860" y="712" width="640" height="88" rx="10" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.5"/>
+  <text x="1180" y="742" text-anchor="middle" font-size="18" font-weight="bold" fill="#14532d">Task list</text>
+  <text x="1180" y="772" text-anchor="middle" font-size="16" fill="#0f172a">current status of each task</text>
+
+  <!-- 1 Browser -> Command -->
+  <path d="M580,155 L270,155 L270,266" fill="none" stroke="#334155" stroke-width="2.5" marker-end="url(#arr)"/>
+  <text x="290" y="140" font-size="16" font-weight="bold" fill="#1e3a8a">1. send a change (POST)</text>
+
+  <!-- 2 Command -> Event log -->
+  <path d="M270,500 L270,708" fill="none" stroke="#334155" stroke-width="2.5" marker-end="url(#arr)"/>
+  <text x="284" y="590" font-size="16" font-weight="bold" fill="#1e3a8a">2. save event</text>
+
+  <!-- 3 Command -> Kafka -->
+  <path d="M480,390 L586,390" fill="none" stroke="#334155" stroke-width="2.5" marker-end="url(#arr)"/>
+  <text x="533" y="376" text-anchor="middle" font-size="16" font-weight="bold" fill="#9a3412">3. publish</text>
+
+  <!-- 4 Kafka -> Notification / Query -->
+  <path d="M1010,360 L1060,360 L1060,320 L1116,320" fill="none" stroke="#334155" stroke-width="2.5" marker-end="url(#arr)"/>
+  <path d="M1010,420 L1060,420 L1060,510 L1116,510" fill="none" stroke="#334155" stroke-width="2.5" marker-end="url(#arr)"/>
+  <text x="1070" y="421" font-size="16" font-weight="bold" fill="#334155">4. both read it</text>
+
+  <!-- 5 Query -> Task list -->
+  <path d="M1330,580 L1330,708" fill="none" stroke="#334155" stroke-width="2.5" marker-end="url(#arr)"/>
+  <text x="1344" y="650" font-size="16" font-weight="bold" fill="#14532d">5. update list</text>
+
+  <!-- 6 Notification -> Browser -->
+  <path d="M1220,250 L1220,185 L1024,185" fill="none" stroke="#9333ea" stroke-width="2.5" stroke-dasharray="8 5" marker-end="url(#arrP)"/>
+  <text x="1232" y="225" font-size="16" font-weight="bold" fill="#7e22ce">6. live push</text>
+
+  <!-- 7 Browser -> Query -->
+  <path d="M1020,130 L1575,130 L1575,510 L1544,510" fill="none" stroke="#334155" stroke-width="2.5" marker-end="url(#arr)"/>
+  <text x="1260" y="120" font-size="16" font-weight="bold" fill="#14532d">7. get the task list (GET)</text>
+
+  <!-- footer -->
+  <rect x="260" y="860" width="500" height="64" rx="32" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+  <text x="510" y="887" text-anchor="middle" font-size="18" font-weight="bold" fill="#075985">Docker Compose</text>
+  <text x="510" y="910" text-anchor="middle" font-size="15" fill="#0f172a">runs everything with one command</text>
+
+  <rect x="840" y="860" width="500" height="64" rx="32" fill="#f1f5f9" stroke="#475569" stroke-width="1.5"/>
+  <text x="1090" y="887" text-anchor="middle" font-size="18" font-weight="bold" fill="#0f172a">GitHub Actions</text>
+  <text x="1090" y="910" text-anchor="middle" font-size="15" fill="#0f172a">builds and tests the code on every push</text>
+</svg>

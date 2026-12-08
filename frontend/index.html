@@ -65,9 +65,19 @@
 </div>
 
 <script>
-  const CMD = `http://${window.location.hostname}:8081`;
-  const QRY = `http://${window.location.hostname}:8082`;
-  const NOTIFY = `http://${window.location.hostname}:8083`;
+  // Use whatever host the dashboard was opened from (localhost on a laptop,
+  // the VM's public IP on Azure), so the same file works in both places.
+  const HOST = location.hostname || "localhost";
+  const CMD = `http://${HOST}:8081`;
+  const QRY = `http://${HOST}:8082`;
+  const NOTIFY = `http://${HOST}:8083`;
+
+  // Show the server's reason when a command is rejected (409 conflict, 422 rule broken, 400 bad input).
+  async function showError(res) {
+    let reason = "";
+    try { reason = (await res.json()).error || ""; } catch (e) { }
+    msg(`Error ${res.status}: ${reason}`);
+  }
 
   async function createTask() {
     const title = document.getElementById("title").value.trim();
@@ -80,25 +90,39 @@
     });
     if (res.ok) { msg("Task accepted ✓ (read model updates in a moment)"); document.getElementById("title").value=""; document.getElementById("desc").value="";
       setTimeout(loadTasks, 800); }
-    else { msg("Error: " + res.status); }
+    else { await showError(res); }
   }
 
   async function assign(id) {
     const who = prompt("Assign to:", "nidhi"); if (!who) return;
-    await fetch(`${CMD}/api/tasks/${id}/assign`, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({assignee:who}) });
+    const res = await fetch(`${CMD}/api/tasks/${id}/assign`, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({assignee:who}) });
+    if (res.ok) msg("Assign accepted ✓"); else await showError(res);
     setTimeout(loadTasks, 800);
   }
   async function complete(id) {
     const who = prompt("Completed by:", "nidhi"); if (!who) return;
-    await fetch(`${CMD}/api/tasks/${id}/complete`, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({completedBy:who}) });
+    const res = await fetch(`${CMD}/api/tasks/${id}/complete`, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({completedBy:who}) });
+    if (res.ok) msg("Complete accepted ✓"); else await showError(res);
     setTimeout(loadTasks, 800);
+  }
+
+  // The SSE alert and the query service's update happen in parallel, so the alert can
+  // arrive before the read model has caught up. Re-fetch until the task's updatedAt has
+  // reached the event's time (a few short retries), so the list never shows stale data.
+  async function refreshUntilFresh(taskId, occurredAt, attempt = 0) {
+    const tasks = await loadTasks();
+    const t = (tasks || []).find(x => x.taskId === taskId);
+    const fresh = t && t.updatedAt && Date.parse(t.updatedAt) >= Date.parse(occurredAt);
+    if (!fresh && attempt < 5) {
+      setTimeout(() => refreshUntilFresh(taskId, occurredAt, attempt + 1), 200 * (attempt + 1));
+    }
   }
 
   async function loadTasks() {
     try {
       const tasks = await (await fetch(QRY + "/api/tasks")).json();
       const box = document.getElementById("tasks");
-      if (!tasks.length) { box.innerHTML = '<p class="muted">No tasks yet.</p>'; return; }
+      if (!tasks.length) { box.innerHTML = '<p class="muted">No tasks yet.</p>'; return tasks; }
       box.innerHTML = tasks.map(t => `
         <div class="task">
           <div class="row">
@@ -111,7 +135,8 @@
             <button class="ok" onclick="complete('${t.taskId}')">Complete</button>
           </div>
         </div>`).join("");
-    } catch (e) { /* query service maybe not ready */ }
+      return tasks;
+    } catch (e) { /* query service maybe not ready */ return []; }
   }
 
   function connectFeed() {
@@ -128,7 +153,7 @@
       item.className = "feed-item";
       item.innerHTML = `<div>${escapeHtml(d.headline)}</div><small>${d.eventType} · ${new Date().toLocaleTimeString()}</small>`;
       feed.prepend(item);
-      loadTasks();
+      refreshUntilFresh(d.taskId, d.occurredAt);
     });
   }
 

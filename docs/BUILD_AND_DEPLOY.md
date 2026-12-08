@@ -1,68 +1,70 @@
-# Build & deploy
+# Build & Run Guide
 
-How to run AchieveMore locally, and notes on how I deployed it to Azure.
+## Run locally
 
-## Run it locally
+### Prerequisites
+- **Docker Desktop**. It runs Kafka, PostgreSQL, the three services and the dashboard.
+- Optional, only for building outside Docker: **JDK 21** and **Maven 3.9+**.
 
-The only thing you need installed is Docker. JDK 21 and Maven are optional, and only
-if you want to build a service outside Docker.
-
+### Start everything
 ```bash
-docker compose up --build
+docker compose up -d --build
+```
+The first build downloads dependencies and takes a few minutes. Check that every
+container is up:
+```bash
+docker compose ps
+```
+Then open the dashboard at **http://localhost:8099**.
+
+### Try it from the command line
+Create a task (returns `202 Accepted`):
+```bash
+curl -i -X POST http://localhost:8081/api/tasks \
+  -H "Content-Type: application/json" \
+  -d '{"title":"My task","createdBy":"nidhi"}'
+```
+A moment later it appears on the read side:
+```bash
+curl http://localhost:8082/api/tasks
+```
+That short delay is the eventual consistency between the write side and the read side.
+
+### Look inside the database
+```bash
+docker exec -it achievemore-postgres-1 psql -U achieve -d achievemore
+```
+Useful queries:
+```sql
+SELECT aggregate_id, sequence_no, event_type FROM stored_events ORDER BY aggregate_id, sequence_no;
+SELECT title, status, assignee FROM task_view;
 ```
 
-This starts Kafka, Postgres, the three services, and the dashboard. The first build
-pulls dependencies and compiles everything, so give it a few minutes. It's ready when
-the three services log `Started ...Application`.
+### Stop
+```bash
+docker compose down        # stops containers, keeps data
+docker compose down -v     # stops containers and deletes all data
+```
 
-Once it's up:
-
-- Dashboard: http://localhost:8080
-- Health: http://localhost:8081/actuator/health (also 8082, 8083)
-- Smoke test (needs `curl` and `jq`): `./scripts/demo.sh`
-
-The smoke test creates a task on the command service and reads it back from the query
-service a moment later. The small delay between the two is the eventual consistency
-you'd expect from CQRS.
-
-### Building one service on its own
-
+### Build and test one service without Docker
 ```bash
 cd services/task-command-service
-mvn clean verify        # compile + run the unit tests
+mvn clean verify
 ```
 
-### If something doesn't come up
+### Troubleshooting
+- **Services restart a few times at first boot:** they wait for the Kafka and
+  PostgreSQL health checks. Give it a minute.
+- **Port already in use:** change the left-hand port in `docker-compose.yml`
+  (for example `"8099:80"` for the dashboard).
 
-- The services may restart a couple of times on first boot while they wait for Kafka
-  and Postgres to pass their health checks. Compose retries automatically.
-- If a port is already taken (8080–8083, 5432, 9092), stop whatever is using it or
-  change the mapping in `docker-compose.yml`.
+## CI
 
-## Deploying to Azure
+`.github/workflows/ci-cd.yml` builds and runs the tests for all three services on every
+push and pull request to `main`.
 
-I deployed this on a single Azure VM running the same Docker Compose stack. It's the
-simplest reliable option, it needed no code changes, and it stays inside the Azure for
-Students credit. The full walkthrough is in `DEPLOY_AZURE_VM.md`; the short version:
+## Azure (planned)
 
-1. `az login --use-device-code`, then create a resource group.
-2. `az vm create` an Ubuntu VM (I used `Standard_B2as_v2`), and `az vm open-port` for
-   8080–8083.
-3. Copy the project across with `scp`, SSH in, install Docker, and run
-   `sudo docker compose up -d --build`.
-4. Open `http://<vm-public-ip>:8080`.
-5. When you're done, `az group delete --name achievemore-rg --yes` so it stops using
-   credit.
-
-## The Container Apps option (not yet run)
-
-`infra/main.bicep` and `.github/workflows/ci-cd.yml` describe a more cloud-native
-setup: Azure Container Apps for the services, managed PostgreSQL, and Event Hubs as a
-Kafka-compatible broker, with images built into a container registry and deployed by
-GitHub Actions.
-
-I haven't run this end to end. The one piece it still needs is Event Hubs
-authentication: the services currently connect to Kafka with no auth (fine locally and
-on the VM), but Event Hubs requires SASL_SSL. Wiring that in — passing the Event Hubs
-connection string into the services as `spring.kafka.properties.*` — is the remaining
-step before this path works. I'm keeping it in the repo as the intended next iteration.
+Deploying to Azure is the next step. `infra/main.bicep` is a draft template for
+Azure Container Apps, and the `deploy` job in the workflow is written for it, but it has
+not been run yet.

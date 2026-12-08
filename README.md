@@ -7,7 +7,7 @@ sourcing), Kafka between the services, and a live updates feed over Server-Sent
 Events.
 
 It isn't a production app. I built it to get hands-on with the patterns larger
-backends actually use, and to have something concrete to walk through in interviews.
+backends actually use.
 
 ## What it does
 
@@ -19,30 +19,17 @@ dashboard updates live without a refresh.
 
 ## Architecture
 
-```
-                       ┌ ────────────────────────── ┐
-   HTTP (commands)     │   task-command-service     │   write side (CQRS)
-  ───────────────────► │   • Jakarta validation     │
-                       │   • Event store (Postgres) │  append-only events
-                       │   • Optimistic concurrency │
-                       └ ────────────┬───────────── ┘
-                                    │ publishes events
-                                    ▼
-                         ┌─────────────────────┐
-                         │     Apache Kafka    │   "task-events" topic
-                         │                     │   keyed by taskId → ordered
-                         └─────┬──────────┬────┘
-            consumes events    │          │   consumes events
-                               ▼          ▼
-        ┌────────────────────────┐   ┌──────────────────────────┐
-        │   task-query-service   │   │   notification-service   │
-        │  read projections:     │   │  SSE fan-out to browsers │
-        │  task list + activity  │   │  (concurrent subscriber  │
-        │  feed (Postgres)       │   │   registry)              │
-        └───────────┬────────────┘   └────────────┬─────────────┘
-         HTTP (queries)                  Server-Sent Events
-         ◄───────────                    ◄─────────── browsers
-```
+![AchieveMore system architecture](docs/architecture-detailed.png)
+
+1. The dashboard sends a change (create / assign / complete) to the command service.
+2. The command service rebuilds the task's state from its events, checks the rules,
+   and appends a new event to the event log in PostgreSQL.
+3. It publishes the event to Kafka (topic `task-events`, keyed by `taskId` so events of
+   one task stay in order) and replies `202 Accepted`.
+4. The query service and the notification service both consume the event.
+5. The query service updates the task list.
+6. The notification service pushes a live update to every open browser over SSE.
+7. The dashboard fetches the fresh task list from the query service.
 
 A write returns `202 Accepted` as soon as the event is stored. The read side catches
 up a moment later off the Kafka stream, so the system is eventually consistent. That's
@@ -55,7 +42,7 @@ services that scale and fail independently.
 events to an event-store table, and publishes them to Kafka. State for a task is
 rebuilt by replaying its events. A unique `(aggregate_id, sequence_no)` constraint
 gives optimistic concurrency, so two conflicting writes can't both succeed — the
-loser gets a `409`.
+loser gets a `409`. Breaking a rule (like completing a task twice) returns `422`.
 
 **task-query-service** (port 8082) - the read side. Consumes events and maintains the
 task list and activity feed. No business rules here, just projections built for fast
@@ -65,28 +52,30 @@ reads.
 browsers over SSE. Open connections live in a concurrent set; dead ones are dropped
 when a send fails, so it doesn't leak connections.
 
+The dashboard shows the server's reason when a command is rejected (`409`, `422`), and
+after a live update it re-fetches the task list until it has caught up with the event.
+
 ## Tech
 
-Java 21, Spring Boot 3.3, Apache Kafka, PostgreSQL, Docker and Docker Compose. The
-repo also includes a Bicep template and a GitHub Actions workflow for an Azure
-Container Apps deployment (see Deployment below).
+Java 21, Spring Boot 3.3, Apache Kafka, PostgreSQL, Docker and Docker Compose, GitHub
+Actions for CI. The repo also includes a Bicep template for a planned Azure Container
+Apps deployment (see Deployment below).
 
 ## Running it locally
 
 You only need Docker installed.
 
 ```bash
-docker compose up --build
+docker compose up -d --build
 ```
 
 That brings up Kafka, Postgres, the three services, and the dashboard. Once it's up:
 
-- Dashboard: http://localhost:8080
+- Dashboard: http://localhost:8099
 - Health checks: http://localhost:8081/actuator/health (and 8082, 8083)
 - Or run the end-to-end smoke test (needs `curl` and `jq`): `./scripts/demo.sh`
 
-The smoke test creates a task on the command service and then reads it back from the
-query service a moment later, which shows the async CQRS flow working end to end.
+Stop it with `docker compose down` (data is kept in a Docker volume).
 
 ## API
 
@@ -113,25 +102,19 @@ Notification service (8083):
 | GET    | `/api/notifications/stream` | SSE stream               |
 | GET    | `/api/notifications/stats`  | active connections count |
 
-Subscribing from the browser:
-
-```js
-const es = new EventSource("http://localhost:8083/api/notifications/stream");
-es.addEventListener("task-notification", e => console.log(JSON.parse(e.data)));
-```
-
 ## Deployment
 
-I deployed this on an Azure VM running the same Docker Compose stack. The steps I
-followed are in `docs/DEPLOY_AZURE_VM.md`.
+Right now the whole stack runs with Docker Compose. GitHub Actions builds and tests
+all three services on every push.
 
-The repo also includes `infra/main.bicep` and `.github/workflows/ci-cd.yml` for a more
-cloud-native setup on Azure Container Apps (managed Postgres, Event Hubs as a
-Kafka-compatible broker, autoscaling). That path needs the Event Hubs SASL auth wired
-into the services, which I've noted as a next step rather than something I've run.
+Deploying to Azure is the next step. `infra/main.bicep` and the `deploy` job in
+`.github/workflows/ci-cd.yml` describe an Azure Container Apps setup, but I haven't run
+it yet. One piece it still needs is Event Hubs authentication (SASL_SSL), since the
+services currently connect to Kafka without auth.
 
 ## Things I'd add next
 
+- Deploy the stack to Azure.
 - Snapshots so rebuilding an aggregate doesn't replay its entire event history.
 - Idempotent consumers keyed on sequence number, plus a dead-letter topic.
 - Integration tests with Testcontainers spinning up real Kafka and Postgres.
@@ -146,10 +129,11 @@ achievemore/
 │   ├── task-query-service/     # read projections
 │   └── notification-service/   # SSE fan-out
 ├── frontend/                   # single-page dashboard
-├── infra/                      # Bicep template for Azure Container Apps
-├── .github/workflows/          # CI/CD pipeline
+├── infra/                      # Bicep template for Azure Container Apps (planned)
+├── .github/workflows/          # CI pipeline
 ├── scripts/                    # run + demo helpers
-└── docs/                       # architecture and deployment notes
+└── docs/                       # architecture diagrams and notes
 ```
+
 ## Demo
 <img width="1919" height="954" alt="Screenshot 2026-06-24 023207" src="https://github.com/user-attachments/assets/c0a90eb7-1ab3-46da-85a9-f9dfb58d683b" />

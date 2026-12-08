@@ -1,8 +1,9 @@
 # Architecture & Design Decisions
 
-This document explains *why* AchieveMore is built the way it is — the part
-interviewers actually probe. Each section is a decision, the reasoning, and the
-trade-off accepted.
+This document explains *why* AchieveMore is built the way it is. Each section is a
+decision, the reasoning, and the trade-off accepted.
+
+![AchieveMore system architecture](architecture-detailed.png)
 
 ## 1. Why CQRS (separate command and query services)?
 
@@ -59,9 +60,6 @@ Messages are **keyed by `taskId`** so all events for one task land on the same
 partition and are therefore processed **in order**. Ordering matters: `Assigned`
 must be applied before `Completed`.
 
-On Azure this is **Event Hubs with the Kafka protocol enabled** — same client code,
-fully managed broker, no servers to babysit.
-
 ## 5. The real-time notification design (concurrency focus)
 
 `notification-service` keeps a `SubscriberRegistry` of open SSE connections in a
@@ -78,18 +76,21 @@ server project.
 
 ## 6. Observability & operations
 
-Every service exposes Spring Boot Actuator health/metrics endpoints, and on Azure all
-logs flow into a Log Analytics workspace. Container Apps autoscale between 1 and 3
-replicas. Images are built in multi-stage Dockerfiles and run as a non-root user.
+Every service exposes Spring Boot Actuator health/metrics endpoints
+(`/actuator/health`). Docker Compose uses health checks so the services start only
+after Kafka and PostgreSQL are ready. Images are built in multi-stage Dockerfiles and
+run as a non-root user. Deploying to Azure is planned; `infra/main.bicep` is a draft
+template for Azure Container Apps.
 
-## Likely interview questions (and short answers)
+## Common questions
 
 - **"What happens if the query service is down when an event is published?"**
   Nothing is lost — Kafka retains the event; the consumer resumes from its committed
   offset when it restarts (`auto-offset-reset: earliest` on first run).
-- **"How do you prevent double-processing?"** Projections are idempotent on
-  `TaskCreated` (keyed by `taskId`); a production hardening step is to track the last
-  processed sequence number per aggregate.
+- **"How do you prevent double-processing?"** Kafka delivers at least once, so an event
+  can arrive twice. The task list is safe (it is keyed by `taskId`), but the activity
+  feed would get a duplicate line. The fix is to track the last processed sequence
+  number per task and skip events already applied.
 - **"How would you scale the write side?"** Partition the event store by aggregate and
   add command-service replicas; optimistic concurrency keeps correctness intact.
 - **"Why eventual consistency is acceptable here?"** A task appearing in a list a few

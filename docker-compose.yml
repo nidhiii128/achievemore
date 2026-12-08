@@ -85,7 +85,7 @@ services:
   dashboard:
     image: nginx:alpine
     ports:
-      - "8080:80"
+      - "8099:80"
     volumes:
       - ./frontend:/usr/share/nginx/html:ro
     depends_on:
