@@ -19,7 +19,13 @@ dashboard updates live without a refresh.
 
 ## Architecture
 
-![AchieveMore system architecture](docs/architecture-detailed.png)
+![AchieveMore system architecture](docs/architecture.png)
+
+### Detailed view (with the main classes in each service)
+
+![AchieveMore detailed architecture](docs/architecture-detailed.png)
+
+### How a change flows
 
 1. The dashboard sends a change (create / assign / complete) to the command service.
 2. The command service rebuilds the task's state from its events, checks the rules,
